@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Solar System Test</title>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: monospace; }
+        #info { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.7); padding: 10px; }
+    </style>
+</head>
+<body>
+    <div id="info">Loading solar system test...</div>
+    <script>
+        const info = document.getElementById('info');
+        
+        setTimeout(() => {
+            const iframe = document.createElement('iframe');
+            iframe.src = 'index.html';
+            iframe.style.position = 'absolute';
+            iframe.style.width = '100%';
+            iframe.style.height = '100%';
+            iframe.style.border = 'none';
+            document.body.appendChild(iframe);
+            
+            setTimeout(() => {
+                info.innerHTML = 'Solar system should be visible. Check console for details.<br>Click buttons to switch modes.';
+            }, 1000);
+        }, 100);
+    </script>
+</body>
+</html>

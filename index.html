@@ -82,6 +82,9 @@
             粒子数量: <span id="count">0</span>
         </div>
         <div style="margin-bottom: 10px;">
+            模式: <span id="mode">真实太阳系</span>
+        </div>
+        <div style="margin-bottom: 10px;">
             <button onclick="window.spawnSystem('real')">真实太阳系</button>
             <button onclick="window.spawnSystem('sandbox')">沙箱模式</button>
         </div>
@@ -103,6 +106,7 @@
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
     const countDisplay = document.getElementById('count');
+    const modeDisplay = document.getElementById('mode');
 
     let width, height;
     let particles = [];
@@ -124,7 +128,6 @@
             this.vx = vx;
             this.vy = vy;
             this.color = color;
-            this.radius = Math.sqrt(this.mass) * 2; // 半径与质量相关
             this.history = []; // 轨迹
             
             // 元数据
@@ -135,6 +138,18 @@
             this.realRadius = metadata.realRadius || 0; // km
             this.semiMajorAxis = metadata.semiMajorAxis || 0; // km
             this.orbitalPeriod = metadata.orbitalPeriod || 0; // days
+            
+            // 半径计算：确保行星和卫星可见
+            const baseRadius = Math.sqrt(this.mass) * 2;
+            if (this.type === 'star') {
+                this.radius = Math.max(baseRadius, 20); // 太阳最小20像素
+            } else if (this.type === 'planet') {
+                this.radius = Math.max(baseRadius, 5); // 行星最小5像素
+            } else if (this.type === 'moon') {
+                this.radius = Math.max(baseRadius, 3); // 卫星最小3像素
+            } else {
+                this.radius = baseRadius;
+            }
         }
 
         draw() {
@@ -163,6 +178,14 @@
             
             ctx.fill();
             ctx.shadowBlur = 0; // 重置
+            
+            // 显示名称（仅用于真实太阳系中的天体）
+            if (this.name && (this.type === 'star' || this.type === 'planet')) {
+                ctx.fillStyle = 'white';
+                ctx.font = '10px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.name, this.x, this.y + this.radius + 12);
+            }
         }
 
         update() {
@@ -341,8 +364,18 @@
 
     function distanceToSim(realDistance) {
         // 将真实距离（km）转换为屏幕像素
+        // 使用混合缩放以在屏幕上合理显示所有行星
         const AU = 149.6e6; // 1 AU in km
-        return (realDistance / AU) * 150; // 1 AU = 150 pixels
+        const distanceInAU = realDistance / AU;
+        
+        if (distanceInAU === 0) return 0;
+        
+        // 混合线性和对数缩放: 内行星使用线性，外行星压缩
+        if (distanceInAU <= 2) {
+            return distanceInAU * 70 + 60; // 内行星：线性缩放
+        } else {
+            return Math.log(distanceInAU + 1) * 90 + 80; // 外行星：对数缩放
+        }
     }
 
     function radiusToSim(realRadius, simMass) {
@@ -363,6 +396,12 @@
     // 通用系统生成函数
     window.spawnSystem = function(mode = 'real') {
         particles = [];
+        currentMode = mode; // 更新当前模式
+        
+        // 更新UI显示
+        if (modeDisplay) {
+            modeDisplay.textContent = mode === 'real' ? '真实太阳系' : '沙箱模式';
+        }
         
         if (mode === 'real') {
             // 真实太阳系模式
@@ -415,6 +454,13 @@
                 const particle = new Particle(px, py, simMass, vx, vy, bodyData.color, metadata);
                 particles.push(particle);
                 bodyMap[bodyData.name] = particle;
+            });
+            
+            console.log(`真实太阳系已生成: ${particles.length} 个天体`);
+            particles.forEach(p => {
+                if (p.name) {
+                    console.log(`  ${p.name}: 位置(${p.x.toFixed(1)}, ${p.y.toFixed(1)}), 质量${p.mass.toFixed(2)}, 半径${p.radius.toFixed(1)}px`);
+                }
             });
         } else if (mode === 'sandbox') {
             // 沙箱模式（原有随机太阳系）
@@ -499,10 +545,29 @@
     }
 
     let frameCount = 0;
+    let currentMode = 'real'; // 跟踪当前模式
+    
     function animate() {
         // 拖尾效果背景
         ctx.fillStyle = 'rgba(5, 5, 5, 0.2)'; 
         ctx.fillRect(0, 0, width, height);
+
+        // 绘制轨道参考圈（仅用于真实太阳系模式）
+        if (currentMode === 'real') {
+            const sun = particles.find(p => p.type === 'star');
+            if (sun) {
+                ctx.strokeStyle = 'rgba(100, 100, 100, 0.2)';
+                ctx.lineWidth = 1;
+                particles.forEach(p => {
+                    if (p.type === 'planet' && p.semiMajorAxis > 0) {
+                        const orbitRadius = distanceToSim(p.semiMajorAxis);
+                        ctx.beginPath();
+                        ctx.arc(sun.x, sun.y, orbitRadius, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                });
+            }
+        }
 
         physics();
 
