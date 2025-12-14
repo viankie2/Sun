@@ -81,12 +81,18 @@
         <div style="margin-bottom: 10px;">
             粒子数量: <span id="count">0</span>
         </div>
+        <div style="margin-bottom: 10px; font-size: 0.8rem; color: #ccc;">
+            模拟单位: AU (距离), 地球质量, 天 (时间)
+        </div>
+        <div style="margin-bottom: 10px; font-size: 0.8rem; color: #ccc;">
+            时间步长: <span id="timestep">1</span> 天/帧
+        </div>
         <button onclick="window.resetSimulation()" class="reset">清空宇宙</button>
         <button onclick="window.spawnSolarSystem()">生成太阳系模型</button>
     </div>
 </div>
 
-<div class="hint">按住鼠标左键拖拽并发射星球 | 滚轮缩放 (暂未实现可视缩放，仅移动视口)</div>
+<div class="hint">按住鼠标左键拖拽并发射星球 | 真实物理单位: 1天/帧, 地球轨道≈365天</div>
 
 <canvas id="canvas"></canvas>
 
@@ -104,45 +110,80 @@
     let width, height;
     let particles = [];
     
-    // 物理常量
-    const G = 0.5; // 引力常数
+    // === PHYSICS SCALING AND CONSTANTS ===
+    // Coordinate System: AU (Astronomical Units) for distance, Earth masses for mass, days for time
+    // This scaling ensures Earth completes orbit in ~365 days with 1x speed
+    // 
+    // Mass units: Earth masses (Earth = 1, Sun = 332946)
+    // Distance units: AU (1 AU = distance Earth-Sun)
+    // Time units: days
+    //
+    // Verification: For circular orbit around Sun, v = sqrt(G * M_sun / r)
+    // Earth: r = 1 AU, M_sun = 332946 Earth masses, gives v ≈ 0.0172 AU/day (≈ 29.8 km/s)
+    // Period: T = 2πr/v ≈ 365 days ✓
+    const G = 8.887694e-10; // G in AU³/(Earth_mass·day²)
+    
+    // Time step configuration
+    const timeStepDays = 1; // Default: 1 day per animation frame
+    
+    // Visual scaling: convert AU to pixels for rendering
+    const AU_TO_PX = 250; // 1 AU = 250 pixels on screen
+    
+    // Real solar system masses (Earth masses)
+    const MASS_SUN_IN_EARTH = 332946; // Sun mass in Earth masses
+    const MASS_EARTH = 1; // Reference mass unit
+    
+    // Physics stability parameters
+    const SOFTENING = 0.01; // Gravitational softening length (AU) - prevents numerical singularities
+    const COLLISION_DAMPING = 0.8; // Multiplier for collision detection radius
+    const MAX_FORCE_DISTANCE = 100; // Skip gravitational计算 for very distant bodies (AU)
     
     // 交互状态
     let isDragging = false;
     let dragStart = { x: 0, y: 0 };
     let dragCurrent = { x: 0, y: 0 };
 
-    // 粒子类
+    // 粒子类 (positions in AU, velocities in AU/day, masses in Earth masses)
     class Particle {
         constructor(x, y, mass, vx, vy, color) {
+            // Store positions in AU
             this.x = x;
             this.y = y;
             this.mass = mass;
+            // Store velocities in AU/day
             this.vx = vx;
             this.vy = vy;
             this.color = color;
-            this.radius = Math.sqrt(this.mass) * 2; // 半径与质量相关
+            // Visual radius based on mass (cubic root for more natural scaling)
+            this.radius = Math.max(2, Math.cbrt(this.mass) * 1.5);
             this.history = []; // 轨迹
         }
 
         draw() {
-            // 绘制轨迹
+            // Convert AU coordinates to pixels for display
+            const pxX = width / 2 + this.x * AU_TO_PX;
+            const pxY = height / 2 + this.y * AU_TO_PX;
+            
+            // 绘制轨迹 (convert to pixels)
             if (this.history.length > 1) {
                 ctx.beginPath();
                 ctx.strokeStyle = this.color;
                 ctx.lineWidth = 1; // 细轨迹
                 ctx.globalAlpha = 0.3;
-                ctx.moveTo(this.history[0].x, this.history[0].y);
+                
+                const first = this.history[0];
+                ctx.moveTo(width / 2 + first.x * AU_TO_PX, height / 2 + first.y * AU_TO_PX);
                 for (let i = 1; i < this.history.length; i++) {
-                    ctx.lineTo(this.history[i].x, this.history[i].y);
+                    const hist = this.history[i];
+                    ctx.lineTo(width / 2 + hist.x * AU_TO_PX, height / 2 + hist.y * AU_TO_PX);
                 }
                 ctx.stroke();
                 ctx.globalAlpha = 1.0;
             }
 
-            // 绘制本体
+            // 绘制本体 (convert to pixels)
             ctx.beginPath();
-            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.arc(pxX, pxY, this.radius, 0, Math.PI * 2);
             ctx.fillStyle = this.color;
             
             // 简单的发光效果
@@ -153,15 +194,16 @@
             ctx.shadowBlur = 0; // 重置
         }
 
-        update() {
+        update(dtDays) {
             // 记录轨迹 (每3帧记录一次以节省性能)
             if (frameCount % 3 === 0) {
                 this.history.push({x: this.x, y: this.y});
                 if (this.history.length > 50) this.history.shift(); // 限制轨迹长度
             }
 
-            this.x += this.vx;
-            this.y += this.vy;
+            // Update position using velocity (AU/day) * time step (days)
+            this.x += this.vx * dtDays;
+            this.y += this.vy * dtDays;
         }
     }
 
@@ -175,99 +217,121 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // 初始化：生成一个"太阳系"
+    // 初始化：生成一个真实的太阳系模型
     window.spawnSolarSystem = function() {
         particles = [];
-        // 太阳
-        particles.push(new Particle(width/2, height/2, 300, 0, 0, '#FFD700'));
         
-        // 行星
-        const planetCount = 5;
-        for(let i=1; i<=planetCount; i++) {
-            const dist = 100 + i * 60;
-            const velocity = Math.sqrt(G * 300 / dist); // 圆周运动速度公式 v = sqrt(GM/r)
-            const mass = Math.random() * 5 + 2;
-            const color = `hsl(${Math.random() * 360}, 70%, 60%)`;
+        // 太阳 (中心天体)
+        particles.push(new Particle(0, 0, MASS_SUN_IN_EARTH, 0, 0, '#FFD700'));
+        
+        // Realistic solar system bodies (masses in Earth masses, distances in AU)
+        const planets = [
+            { name: 'Mercury', mass: 0.0553, distance: 0.39, color: '#8C7853' },
+            { name: 'Venus', mass: 0.815, distance: 0.72, color: '#FFC649' },
+            { name: 'Earth', mass: 1.0, distance: 1.0, color: '#6B93D6' },
+            { name: 'Mars', mass: 0.107, distance: 1.52, color: '#C1440E' },
+            { name: 'Jupiter', mass: 317.8, distance: 5.20, color: '#D8CA9D' },
+            { name: 'Saturn', mass: 95.2, distance: 9.54, color: '#FAD5A5' },
+        ];
+        
+        planets.forEach(planet => {
+            // Circular orbit velocity: v = sqrt(GM/r) where M is the central mass (sun)
+            const orbitalVelocity = Math.sqrt(G * MASS_SUN_IN_EARTH / planet.distance);
             
-            // 随机初始角度
-            const angle = Math.random() * Math.PI * 2;
-            const px = width/2 + Math.cos(angle) * dist;
-            const py = height/2 + Math.sin(angle) * dist;
+            // Start all planets at same angular position (align for clear orbits)
+            const angle = 0;
+            const px = planet.distance;
+            const py = 0;
             
-            // 速度方向垂直于半径
-            const vx = Math.cos(angle + Math.PI/2) * velocity;
-            const vy = Math.sin(angle + Math.PI/2) * velocity;
+            // Velocity perpendicular to radius vector (tangential for circular orbit)
+            const vx = 0;
+            const vy = orbitalVelocity;
 
-            particles.push(new Particle(px, py, mass, vx, vy, color));
-        }
+            particles.push(new Particle(px, py, planet.mass, vx, vy, planet.color));
+        });
     };
 
     window.resetSimulation = function() {
         particles = [];
     };
 
-    // 物理核心循环
+    // 物理核心循环 (使用AU坐标和day时间步长)
     function physics() {
-        // 注意：不要在这里缓存 particles.length，因为数组长度会在循环中因碰撞合并而改变
+        // Note: Don't cache particles.length as array changes during collision resolution
         for (let i = 0; i < particles.length; i++) {
             for (let j = i + 1; j < particles.length; j++) {
                 const p1 = particles[i];
                 const p2 = particles[j];
                 
-                // 安全检查：如果粒子在上一轮循环中被删除了，直接跳过
+                // Skip if particles were deleted in previous iterations
                 if (!p1 || !p2) continue;
 
+                // Distance calculation in AU
                 const dx = p2.x - p1.x;
                 const dy = p2.y - p1.y;
                 const distSq = dx*dx + dy*dy;
                 const dist = Math.sqrt(distSq);
 
-                // 碰撞合并逻辑 (如果距离小于两者半径之和)
-                if (dist < (p1.radius + p2.radius) * 0.8) {
-                    // 简单的动量守恒合并
+                // 碰撞合并逻辑 (碰撞半径考虑视觉半径，转换为AU)
+                const collisionThreshold = (p1.radius + p2.radius) * COLLISION_DAMPING / AU_TO_PX;
+                if (dist < collisionThreshold) {
+                    // Momentum-conserving merge
                     const totalMass = p1.mass + p2.mass;
                     const newVx = (p1.vx * p1.mass + p2.vx * p2.mass) / totalMass;
                     const newVy = (p1.vy * p1.mass + p2.vy * p2.mass) / totalMass;
                     
-                    // 也就是把 p2 并入 p1
+                    // Position: mass-weighted average
+                    const newX = (p1.x * p1.mass + p2.x * p2.mass) / totalMass;
+                    const newY = (p1.y * p1.mass + p2.y * p2.mass) / totalMass;
+                    
+                    // Merge p2 into p1
                     p1.mass = totalMass;
                     p1.vx = newVx;
                     p1.vy = newVy;
-                    p1.radius = Math.sqrt(p1.mass) * 2;
-                    p1.history = []; // 重置轨迹
+                    p1.x = newX;
+                    p1.y = newY;
+                    p1.radius = Math.max(2, Math.cbrt(p1.mass) * 1.5);
+                    p1.history = []; // Reset trails
                     
-                    // 移除 p2
+                    // Remove p2
                     particles.splice(j, 1);
-                    j--; // 调整索引，因为当前 j 被删除了，下一个元素会补位到 j
+                    j--; // Adjust index after splice
                     continue;
                 }
 
-                // 引力计算
-                if (dist > 5) { // 避免除以0或过大力的弹射
-                    const force = G * (p1.mass * p2.mass) / distSq;
+                // 引力计算 (使用软化避免奇点)
+                if (dist > SOFTENING && dist < MAX_FORCE_DISTANCE) {
+                    // Gravitational force with softening
+                    const effectiveDistSq = distSq + SOFTENING * SOFTENING;
+                    const force = G * (p1.mass * p2.mass) / effectiveDistSq;
                     const fx = (dx / dist) * force;
                     const fy = (dy / dist) * force;
 
-                    p1.vx += fx / p1.mass;
-                    p1.vy += fy / p1.mass;
-                    p2.vx -= fx / p2.mass;
-                    p2.vy -= fy / p2.mass;
+                    // Acceleration = Force / Mass, then velocity change = acceleration * dt
+                    p1.vx += (fx / p1.mass) * timeStepDays;
+                    p1.vy += (fy / p1.mass) * timeStepDays;
+                    p2.vx -= (fx / p2.mass) * timeStepDays;
+                    p2.vy -= (fy / p2.mass) * timeStepDays;
                 }
             }
-            // 再次检查 p1 是否存在（虽然逻辑上 p1 在内层循环不会被删除，但作为防御性编程）
+            // Check if p1 still exists (defensive programming)
             if (particles[i]) {
-                particles[i].update();
+                particles[i].update(timeStepDays);
             }
         }
     }
 
     let frameCount = 0;
+    let simulatedDays = 0; // Track total simulated time
     function animate() {
         // 拖尾效果背景
         ctx.fillStyle = 'rgba(5, 5, 5, 0.2)'; 
         ctx.fillRect(0, 0, width, height);
 
         physics();
+        
+        // Update simulated time
+        simulatedDays += timeStepDays;
 
         particles.forEach(p => p.draw());
 
@@ -289,6 +353,8 @@
         }
 
         if (countDisplay) countDisplay.textContent = particles.length;
+        const timestepDisplay = document.getElementById('timestep');
+        if (timestepDisplay) timestepDisplay.textContent = timeStepDays;
         frameCount++;
         window.currentAnimationId = requestAnimationFrame(animate);
     }
@@ -311,14 +377,26 @@
         if (!isDragging) return;
         isDragging = false;
         
-        const vx = (dragStart.x - e.clientX) * 0.05; // 反向弹弓发射
-        const vy = (dragStart.y - e.clientY) * 0.05;
+        // Convert pixel drag vector to AU/day velocity
+        const dragDxPx = dragStart.x - e.clientX;
+        const dragDyPx = dragStart.y - e.clientY;
         
-        // 随机质量和颜色
-        const mass = Math.random() * 10 + 2;
+        // Velocity scaling: convert pixel drag to AU/day  
+        // Earth orbital velocity = 0.0172 AU/day, so reasonable launches should be in this range
+        // A 50-pixel drag gives v = 50 * 0.001 = 0.05 AU/day ≈ 3x Earth's orbital velocity
+        const velocityScale = 0.001; // AU/day per pixel of drag
+        const vx = dragDxPx * velocityScale;
+        const vy = dragDyPx * velocityScale;
+        
+        // Convert mouse position to AU coordinates
+        const xAU = (dragStart.x - width / 2) / AU_TO_PX;
+        const yAU = (dragStart.y - height / 2) / AU_TO_PX;
+        
+        // Random mass (Earth masses) and color
+        const mass = Math.random() * 0.1 + 0.01; // Small asteroid-like bodies
         const color = `hsl(${Math.random() * 360}, 80%, 60%)`;
         
-        particles.push(new Particle(dragStart.x, dragStart.y, mass, vx, vy, color));
+        particles.push(new Particle(xAU, yAU, mass, vx, vy, color));
     };
 
     // 启动
