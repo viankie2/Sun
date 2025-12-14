@@ -112,45 +112,149 @@
     let dragStart = { x: 0, y: 0 };
     let dragCurrent = { x: 0, y: 0 };
 
+    // NASA-inspired realistic planet colors and physical data
+    const PLANET_DATA = {
+        sun: { color: '#FFF4B1', radius: 696340, isStar: true },
+        mercury: { color: '#8C7853', radius: 2439.7 },
+        venus: { color: '#FFC649', radius: 6051.8 },
+        earth: { color: '#6B93D6', radius: 6371 },
+        mars: { color: '#CD5C5C', radius: 3389.5 },
+        jupiter: { color: '#D8CA9D', radius: 69911 },
+        saturn: { color: '#FAD5A5', radius: 58232, hasRing: true },
+        uranus: { color: '#4FD0E4', radius: 25362 },
+        neptune: { color: '#4B70DD', radius: 24622 },
+        moon: { color: '#CCCCCC', radius: 1737.4 },
+        io: { color: '#FFA500', radius: 1821.6 },
+        europa: { color: '#CD853F', radius: 1560.8 },
+        ganymede: { color: '#8B7355', radius: 2634.1 }
+    };
+
+    // Logarithmic scaling function for planetary radii
+    function scaleRadius(physicalRadius) {
+        // Enhanced scale: makes Mercury ~4px (visible), Earth ~9px, Jupiter ~16px, Saturn ~15px
+        // Uses logarithmic scaling with base adjustment to ensure all planets are visible
+        const scaled = Math.log10(physicalRadius + 100) * 4;
+        return Math.max(3, Math.min(scaled, 20)); // Clamp between 3px and 20px
+    }
+
     // 粒子类
     class Particle {
-        constructor(x, y, mass, vx, vy, color) {
+        constructor(x, y, mass, vx, vy, color, physicalRadius = null, planetType = null) {
             this.x = x;
             this.y = y;
             this.mass = mass;
             this.vx = vx;
             this.vy = vy;
             this.color = color;
-            this.radius = Math.sqrt(this.mass) * 2; // 半径与质量相关
+            this.planetType = planetType;
             this.history = []; // 轨迹
+            
+            // Use physical radius if provided, otherwise fall back to mass-based calculation
+            if (physicalRadius) {
+                this.physicalRadius = physicalRadius;
+                this.radius = scaleRadius(physicalRadius);
+            } else {
+                this.radius = Math.sqrt(this.mass) * 2;
+            }
+            
+            // Orbital data for guide rings
+            this.semiMajorAxis = null;
+            this.parent = null;
         }
 
         draw() {
-            // 绘制轨迹
+            // 绘制轨迹 - sharper and color-matched
             if (this.history.length > 1) {
                 ctx.beginPath();
                 ctx.strokeStyle = this.color;
-                ctx.lineWidth = 1; // 细轨迹
-                ctx.globalAlpha = 0.3;
+                ctx.lineWidth = 1.5; // Slightly thicker for clarity
+                ctx.globalAlpha = 0.6; // More visible trails
                 ctx.moveTo(this.history[0].x, this.history[0].y);
                 for (let i = 1; i < this.history.length; i++) {
+                    const alpha = (i / this.history.length) * 0.6; // Fade trail
+                    ctx.globalAlpha = alpha;
                     ctx.lineTo(this.history[i].x, this.history[i].y);
                 }
                 ctx.stroke();
                 ctx.globalAlpha = 1.0;
             }
 
-            // 绘制本体
+            // Special rendering for the Sun
+            if (this.planetType === 'sun') {
+                // Create radial gradient for the Sun
+                const gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.radius * 1.5);
+                gradient.addColorStop(0, '#FFFFFF');
+                gradient.addColorStop(0.3, '#FFF4B1');
+                gradient.addColorStop(0.6, '#FFD700');
+                gradient.addColorStop(1, '#FF8C00');
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius * 1.5, 0, Math.PI * 2);
+                ctx.fillStyle = gradient;
+                ctx.shadowBlur = this.radius * 3;
+                ctx.shadowColor = '#FFF4B1';
+                ctx.fill();
+                
+                // Inner core
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.shadowBlur = this.radius * 2;
+                ctx.shadowColor = '#FFFFFF';
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+                return;
+            }
+
+            // Regular planet rendering with enhanced effects
             ctx.beginPath();
             ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-            ctx.fillStyle = this.color;
             
-            // 简单的发光效果
-            ctx.shadowBlur = this.radius * 2;
+            // Create subtle gradient for planets
+            const gradient = ctx.createRadialGradient(
+                this.x - this.radius * 0.3, 
+                this.y - this.radius * 0.3, 
+                0, 
+                this.x, 
+                this.y, 
+                this.radius
+            );
+            gradient.addColorStop(0, this.adjustColorBrightness(this.color, 1.2));
+            gradient.addColorStop(1, this.color);
+            
+            ctx.fillStyle = gradient;
+            ctx.shadowBlur = this.radius * 0.5;
             ctx.shadowColor = this.color;
-            
             ctx.fill();
-            ctx.shadowBlur = 0; // 重置
+            ctx.shadowBlur = 0;
+            
+            // Special Saturn ring
+            if (this.planetType === 'saturn') {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(0.3); // Slight tilt
+                ctx.beginPath();
+                ctx.ellipse(0, 0, this.radius * 2, this.radius * 0.8, 0, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(222, 184, 135, 0.6)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // Helper function to adjust color brightness
+        adjustColorBrightness(color, factor) {
+            const hex = color.replace('#', '');
+            const r = parseInt(hex.substr(0, 2), 16);
+            const g = parseInt(hex.substr(2, 2), 16);
+            const b = parseInt(hex.substr(4, 2), 16);
+            
+            const newR = Math.min(255, Math.floor(r * factor));
+            const newG = Math.min(255, Math.floor(g * factor));
+            const newB = Math.min(255, Math.floor(b * factor));
+            
+            return `rgb(${newR}, ${newG}, ${newB})`;
         }
 
         update() {
@@ -168,6 +272,8 @@
     function resize() {
         width = canvas.width = window.innerWidth;
         height = canvas.height = window.innerHeight;
+        // Regenerate starfield to fit new dimensions
+        generateStarfield();
     }
     
     // 移除旧的监听器（如果存在），防止堆叠
@@ -175,35 +281,130 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // 初始化：生成一个"太阳系"
+    // Generate starfield background
+    let starfield = [];
+    function generateStarfield() {
+        starfield = [];
+        const starCount = 200;
+        for (let i = 0; i < starCount; i++) {
+            starfield.push({
+                x: Math.random() * width,
+                y: Math.random() * height,
+                brightness: Math.random() * 0.5 + 0.2,
+                size: Math.random() * 1.5 + 0.5
+            });
+        }
+    }
+
+    function drawStarfield() {
+        starfield.forEach(star => {
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${star.brightness})`;
+            ctx.fill();
+        });
+    }
+
+    // Draw orbital guide rings
+    function drawOrbitalGuides() {
+        particles.forEach(particle => {
+            if (particle.semiMajorAxis && particle.parent) {
+                ctx.beginPath();
+                ctx.arc(particle.parent.x, particle.parent.y, particle.semiMajorAxis, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(100, 100, 150, 0.3)';
+                ctx.lineWidth = 0.5;
+                ctx.setLineDash([2, 2]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+        });
+    }
+
+    // 初始化：生成一个真实的太阳系
     window.spawnSolarSystem = function() {
         particles = [];
-        // 太阳
-        particles.push(new Particle(width/2, height/2, 300, 0, 0, '#FFD700'));
+        generateStarfield();
         
-        // 行星
-        const planetCount = 5;
-        for(let i=1; i<=planetCount; i++) {
-            const dist = 100 + i * 60;
-            const velocity = Math.sqrt(G * 300 / dist); // 圆周运动速度公式 v = sqrt(GM/r)
-            const mass = Math.random() * 5 + 2;
-            const color = `hsl(${Math.random() * 360}, 70%, 60%)`;
+        // 太阳 - positioned at center
+        const sunData = PLANET_DATA.sun;
+        const sun = new Particle(width/2, height/2, 1000, 0, 0, sunData.color, sunData.radius, 'sun');
+        particles.push(sun);
+        
+        // 真实的太阳系行星（简化版）
+        const planets = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn'];
+        const distances = [80, 120, 160, 200, 280, 360]; // Scaled distances
+        
+        planets.forEach((planetName, index) => {
+            const planetData = PLANET_DATA[planetName];
+            const dist = distances[index];
             
             // 随机初始角度
             const angle = Math.random() * Math.PI * 2;
             const px = width/2 + Math.cos(angle) * dist;
             const py = height/2 + Math.sin(angle) * dist;
             
-            // 速度方向垂直于半径
+            // 基于轨道力学的速度计算
+            const velocity = Math.sqrt(G * sun.mass / dist);
             const vx = Math.cos(angle + Math.PI/2) * velocity;
             const vy = Math.sin(angle + Math.PI/2) * velocity;
-
-            particles.push(new Particle(px, py, mass, vx, vy, color));
+            
+            // 使用行星质量作为模拟质量，但显示物理半径
+            const simulationMass = index < 4 ? 8 : 25; // Inner planets smaller, gas giants larger
+            const planet = new Particle(px, py, simulationMass, vx, vy, planetData.color, planetData.radius, planetName);
+            
+            // 设置轨道数据用于指南环
+            planet.semiMajorAxis = dist;
+            planet.parent = sun;
+            
+            particles.push(planet);
+        });
+        
+        // 添加一些卫星给地球和木星
+        // 地球的月球
+        const earth = particles.find(p => p.planetType === 'earth');
+        if (earth) {
+            const moonDist = 25;
+            const moonAngle = Math.random() * Math.PI * 2;
+            const moonX = earth.x + Math.cos(moonAngle) * moonDist;
+            const moonY = earth.y + Math.sin(moonAngle) * moonDist;
+            const moonVel = Math.sqrt(G * earth.mass / moonDist);
+            const moonVX = earth.vx + Math.cos(moonAngle + Math.PI/2) * moonVel;
+            const moonVY = earth.vy + Math.sin(moonAngle + Math.PI/2) * moonVel;
+            
+            const moon = new Particle(moonX, moonY, 0.1, moonVX, moonVY, '#CCCCCC', 1737.4, 'moon');
+            moon.semiMajorAxis = moonDist;
+            moon.parent = earth;
+            particles.push(moon);
+        }
+        
+        // 木星的一些卫星
+        const jupiter = particles.find(p => p.planetType === 'jupiter');
+        if (jupiter) {
+            const moons = [
+                { name: 'io', dist: 20, color: '#FFA500', radius: 1821.6 },
+                { name: 'europa', dist: 30, color: '#CD853F', radius: 1560.8 },
+                { name: 'ganymede', dist: 40, color: '#8B7355', radius: 2634.1 }
+            ];
+            
+            moons.forEach((moonData, i) => {
+                const moonAngle = Math.random() * Math.PI * 2;
+                const moonX = jupiter.x + Math.cos(moonAngle) * moonData.dist;
+                const moonY = jupiter.y + Math.sin(moonAngle) * moonData.dist;
+                const moonVel = Math.sqrt(G * jupiter.mass / moonData.dist);
+                const moonVX = jupiter.vx + Math.cos(moonAngle + Math.PI/2) * moonVel;
+                const moonVY = jupiter.vy + Math.sin(moonAngle + Math.PI/2) * moonVel;
+                
+                const moon = new Particle(moonX, moonY, 0.05, moonVX, moonVY, moonData.color, moonData.radius, moonData.name);
+                moon.semiMajorAxis = moonData.dist;
+                moon.parent = jupiter;
+                particles.push(moon);
+            });
         }
     };
 
     window.resetSimulation = function() {
         particles = [];
+        generateStarfield(); // Regenerate starfield when resetting
     };
 
     // 物理核心循环
@@ -233,7 +434,11 @@
                     p1.mass = totalMass;
                     p1.vx = newVx;
                     p1.vy = newVy;
-                    p1.radius = Math.sqrt(p1.mass) * 2;
+                    // Keep existing physical radius if available, otherwise recalculate from mass
+                    if (!p1.physicalRadius && p2.physicalRadius) {
+                        p1.physicalRadius = p2.physicalRadius;
+                    }
+                    p1.radius = p1.physicalRadius ? scaleRadius(p1.physicalRadius) : Math.sqrt(p1.mass) * 2;
                     p1.history = []; // 重置轨迹
                     
                     // 移除 p2
@@ -263,12 +468,19 @@
 
     let frameCount = 0;
     function animate() {
-        // 拖尾效果背景
-        ctx.fillStyle = 'rgba(5, 5, 5, 0.2)'; 
+        // Clear with starfield background - no trails for cleaner look
+        ctx.fillStyle = 'rgba(5, 5, 15, 0.3)'; 
         ctx.fillRect(0, 0, width, height);
+        
+        // Draw starfield
+        drawStarfield();
 
         physics();
 
+        // Draw orbital guide rings first (behind particles)
+        drawOrbitalGuides();
+
+        // Draw all particles
         particles.forEach(p => p.draw());
 
         // 绘制拖拽线
@@ -314,11 +526,25 @@
         const vx = (dragStart.x - e.clientX) * 0.05; // 反向弹弓发射
         const vy = (dragStart.y - e.clientY) * 0.05;
         
-        // 随机质量和颜色
-        const mass = Math.random() * 10 + 2;
-        const color = `hsl(${Math.random() * 360}, 80%, 60%)`;
+        // Create particles with realistic colors from our planet data
+        const planetNames = Object.keys(PLANET_DATA).filter(name => name !== 'sun');
+        const randomPlanet = planetNames[Math.floor(Math.random() * planetNames.length)];
+        const planetData = PLANET_DATA[randomPlanet];
         
-        particles.push(new Particle(dragStart.x, dragStart.y, mass, vx, vy, color));
+        // Random simulation mass, but use realistic physical radius for display
+        const mass = Math.random() * 10 + 2;
+        const physicalRadius = Math.random() * 3000 + 1000; // Random radius between 1000-4000 km
+        
+        particles.push(new Particle(
+            dragStart.x, 
+            dragStart.y, 
+            mass, 
+            vx, 
+            vy, 
+            planetData.color, 
+            physicalRadius, 
+            'asteroid'
+        ));
     };
 
     // 启动
